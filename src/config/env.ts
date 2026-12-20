@@ -27,27 +27,35 @@ const envSchema = z.object({
     .default("7d"),
 
   // Cloudinary
-  CLOUDINARY_CLOUD_NAME: z
-    .string()
-    .min(1, "Cloudinary cloud name is required"),
-  CLOUDINARY_API_KEY: z
-    .string()
-    .min(1, "Cloudinary API key is required"),
-  CLOUDINARY_API_SECRET: z
-    .string()
-    .min(1, "Cloudinary API secret is required"),
+  // CLOUDINARY_CLOUD_NAME: z
+  //   .string()
+  //   .min(1, "Cloudinary cloud name is required"),
+  // CLOUDINARY_API_KEY: z
+  //   .string()
+  //   .min(1, "Cloudinary API key is required"),
+  // CLOUDINARY_API_SECRET: z
+  //   .string()
+  //   .min(1, "Cloudinary API secret is required"),
   
+  // Gemini
+  LLM_API_KEY: z
+    .string()
+    .min(1, "LLM API key is required"),
+  LLM_MODEL: z
+    .string()
+    .min(1, "LLM_MODEL is required"),
+
   // Redis
-  REDIS_HOST: z
-    .string()
-    .default("localhost"),
-  REDIS_PORT: z
-    .string()
-    .default("6379")
-    .transform(Number),
-  REDIS_PASSWORD: z
-    .string()
-    .optional(),  
+  // REDIS_HOST: z
+  //   .string()
+  //   .default("localhost"),
+  // REDIS_PORT: z
+  //   .string()
+  //   .default("6379")
+  //   .transform(Number),
+  // REDIS_PASSWORD: z
+  //   .string()
+  //   .optional(),  
 }); 
 
 const parsed = envSchema.safeParse(process.env);
