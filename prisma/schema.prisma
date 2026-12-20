@@ -18,6 +18,11 @@ enum TransactionType {
   EXPENSE
 }
 
+enum TransactionSource {
+  MANUAL
+  NOTIFICATION
+}
+
 enum NotificationType {
   TRANSACTION_CREATED
   TRANSACTION_DELETED
@@ -86,6 +91,10 @@ model Transaction {
   deletedAt  DateTime?
   userId     String
   categoryId String
+  source     TransactionSource @default(MANUAL)
+  refNumber  String?
+  accountLast4 String?
+  needsReview Boolean
   user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   category   Category        @relation(fields: [categoryId], references: [id])
 
@@ -94,6 +103,7 @@ model Transaction {
   @@index([userId, categoryId])
   @@index([userId, deletedAt])
   @@index([date])
+  @@unique([userId, refNumber])
 }
 
 model Budget {
