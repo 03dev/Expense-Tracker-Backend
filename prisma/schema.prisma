@@ -94,7 +94,7 @@ model Transaction {
   source     TransactionSource @default(MANUAL)
   refNumber  String?
   accountLast4 String?
-  needsReview Boolean
+  needsReview Boolean @default(false)
   user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   category   Category        @relation(fields: [categoryId], references: [id])
 
