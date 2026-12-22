@@ -129,7 +129,16 @@ export const transactionIdSchema = z.object({
     .uuid("Invalid transaction ID")
 });
 
+export const captureTransactionSchema = z.object({
+    message: z
+        .string()
+        .trim()
+        .min(10, "Message is too short")
+        .max(1000, "Message is too long"),
+});
+
 export type CreateTransactionInput = z.infer<typeof createTransactionSchema>;
 export type UpdateTransactionInput = z.infer<typeof updateTransactionSchema>;
 export type TransactionQueryParams = z.infer<typeof transactionQuerySchema>;
 export type TransactionIdInput = z.infer<typeof transactionIdSchema>;
+export type CaptureTransactionInput = z.infer<typeof captureTransactionSchema>;

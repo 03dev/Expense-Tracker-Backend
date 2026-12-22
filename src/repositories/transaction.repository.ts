@@ -1,5 +1,5 @@
 // src/repositories/transaction.repository.ts
-import { Prisma, TransactionType } from "@prisma/client";
+import { Prisma, TransactionType, TransactionSource } from "@prisma/client";
 import { prisma } from "../config/prisma";
 import { TransactionQueryParams } from "../validators/transaction.validator";
 
@@ -29,6 +29,42 @@ const createTransaction = async (data: {
       date: data.date,
       userId: data.userId,
       categoryId: data.categoryId,
+    }
+  });
+}
+
+const createCapturedTransaction = async (data: {
+  amount: number;
+  type: TransactionType;
+  merchant: string | null;
+  date: Date;
+  userId: string;
+  categoryId: string;
+  refNumber: string;
+  accountLast4?: string | null;
+  needsReview: boolean;
+}) => {
+  return prisma.transaction.create({
+    data: {
+      amount: data.amount,
+      type: data.type,
+      merchant: data.merchant ?? undefined,
+      date: data.date,
+      userId: data.userId,
+      categoryId: data.categoryId,
+      source: TransactionSource.NOTIFICATION,
+      refNumber: data.refNumber,
+      accountLast4: data.accountLast4 ?? undefined,
+      needsReview: data.needsReview,
+    },
+  });
+}
+
+const findByRefNumber = async (userId: string, refNumber: string) => {
+  return prisma.transaction.findFirst({
+    where: {
+      userId,
+      refNumber
     }
   });
 }
@@ -176,5 +212,7 @@ export const TransactionRepository = {
   getTransactions,
   getTransactionById,
   updateTransaction,
-  deleteTransaction
+  deleteTransaction,
+  findByRefNumber,
+  createCapturedTransaction
 }

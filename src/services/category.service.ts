@@ -19,6 +19,16 @@ const createCategoryService = async (userId: string, data: CreateCategoryInput) 
   return CategoryRepository.createCategory(userId, data);
 }
 
+const getOrCreateByNameService = async (userId: string, name: string, icon?: string) => {
+    const active = (await CategoryRepository.getCategories(userId)).find((c) => c.name.toLowerCase() === name.toLowerCase(),);
+    if(active) return active;
+
+    const deleted = await CategoryRepository.findCategoryByUserIdAndName(userId, name);
+    if(deleted) return CategoryRepository.restoreCategory(deleted.id, {icon});
+
+    return CategoryRepository.createCategory(userId, {name, icon});
+}
+
 const getCategoriesService = async (userId: string) => {
     return CategoryRepository.getCategories(userId);
 }
@@ -58,5 +68,6 @@ export const CategoryService = {
     getCategoriesService,
     getCategoryByIdService,
     updateCategoryService,
-    deleteCategoryService
+    deleteCategoryService,
+    getOrCreateByNameService
 }

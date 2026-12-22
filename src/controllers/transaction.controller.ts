@@ -1,7 +1,7 @@
 import { Response } from "express"
 import { AuthenticatedRequest } from "../types/request.types"
 import { getBody, getParams, getQuery } from "../utils/getValidated"
-import { CreateTransactionInput, TransactionIdInput, TransactionQueryParams, UpdateTransactionInput } from "../validators/transaction.validator"
+import { CaptureTransactionInput, CreateTransactionInput, TransactionIdInput, TransactionQueryParams, UpdateTransactionInput } from "../validators/transaction.validator"
 import { TransactionService } from "../services/transaction.service"
 
 
@@ -60,10 +60,40 @@ const deleteTransaction = async (req: AuthenticatedRequest, res: Response) => {
     });
 }
 
+const captureTransaction = async (req: AuthenticatedRequest, res: Response) => {
+    const { message } = getBody<CaptureTransactionInput>(req);
+    const result = await TransactionService.captureTransactionService(req.user.id, message);
+
+    if(!result.captured) {
+        return res.status(200).json({
+            success: true,
+            captured: false,
+            message: result.reason
+        });
+    }
+
+    if(result.duplicate) {
+        return res.status(200).json({
+            success: true,
+            duplicate: true,
+            message: "Transaction already processed",
+            data: result.transaction
+        });
+    }
+
+    return res.status(201).json({
+        success: true,
+        duplicate: false,
+        message: "Transaction captured successfully",
+        data: result.transaction
+    });
+}
+
 export const TransactionController = {
     createTransaction,
     getTransactions,
     getTransactionById,
     updateTransaction,
-    deleteTransaction
+    deleteTransaction,
+    captureTransaction
 }
