@@ -1,3 +1,5 @@
+// TODO: fallback key can collide for two real same-day, same-amount payments with no ref number.
+// Plan: include the SMS device timestamp once the app sends it. Only Kotak + SBI formats are covered so far.
 export type ParsedTxn = {
   bank: "KOTAK" | "SBI";
   type: "INCOME" | "EXPENSE";

@@ -1,132 +1,109 @@
+import { BadRequestError } from "../errors/BadRequestError";
 import { NotFoundError } from "../errors/NotFoundError";
-import { CategoryRepository } from "../repositories/category.repository";
-import { NotificationRepository } from "../repositories/notification.repository";
-import { TransactionRepository } from "../repositories/transaction.repository";
+import { categoryRepository } from "../repositories/category.repository";
+import { notificationRepository } from "../repositories/notification.repository";
+import { transactionRepository } from "../repositories/transaction.repository";
+import { budgetRepository } from "../repositories/budget.repository";
 import { NotificationType, Prisma } from "@prisma/client";
-import { parseBankMessage } from "../utils/parseBankMessage";
-import { categorizeMerchant } from "../utils/categorizeMerchant";
-import { CategoryService } from "./category.service";
 import {
   TransactionQueryParams,
   CreateTransactionInput,
   UpdateTransactionInput,
 } from "../validators/transaction.validator";
-import { BudgetRepository } from "../repositories/budget.repository";
 import { logger } from "../utils/logger";
+import { deleteImage, uploadImage } from "../utils/cloudinary.utils";
+import { parseBankMessage } from "../utils/parseBankMessage";
+import { categorizeMerchant } from "../utils/categorizeMerchant";
+import { CategoryService } from "./category.service";
 
-const createTransactionService = async (
-  userId: string,
-  data: CreateTransactionInput,
-) => {
-  const category = await CategoryRepository.getCategoryById(
-    data.categoryId,
-    userId,
-  );
+const createTransactionService = async (userId: string, data: CreateTransactionInput, receiptBuffer?: Buffer) => {
+  const category = await categoryRepository.getCategoryById(data.categoryId, userId);
+  if (!category) throw new NotFoundError("Category not found");
 
-  if (!category) {
-    throw new NotFoundError("Category not found");
+  let receiptUrl: string | undefined;
+  if (receiptBuffer) {
+    receiptUrl = await uploadImage(receiptBuffer, "receipts", undefined, [{ quality: "auto" }]);
   }
 
-  const transaction = await TransactionRepository.createTransaction({
+  const transaction = await transactionRepository.createTransaction(userId, {
     ...data,
-    date: new Date(data.date),
-    userId,
+    ...(receiptUrl && { receiptUrl }),
   });
 
-  // create notification
-  await NotificationRepository.createNotification({
+  await notificationRepository.createNotification(userId, {
     title: "Transaction Added",
-    message: `${data.type === "INCOME" ? "💰" : "💸"} ${data.type} of ₹${data.amount} ${data.merchant ? `at ${data.merchant}` : ""} recorded successfully`,
+    message: `${data.type === "INCOME" ? "💰" : "💸"} ${data.type} of ₹${data.amount}${data.merchant ? ` at ${data.merchant}` : ""} recorded`,
     type: NotificationType.TRANSACTION_CREATED,
-    userId,
   });
 
-  await checkBudgetAlert(userId, data.categoryId, new Date(data.date));
-  logger.info(`Transaction created`, {
-    userId,
-    amount: data.amount,
-    type: data.type,
-  });
+  // Budget alerts only apply to expense transactions
+  if (data.type === "EXPENSE") {
+    await checkBudgetAlert(
+      userId,
+      data.categoryId,
+      category.name,
+      Number(data.amount),
+      new Date(data.date),
+    );
+  }
 
+  logger.info(`Transaction created`, { userId, amount: data.amount, type: data.type });
   return transaction;
 };
 
 const checkBudgetAlert = async (
   userId: string,
   categoryId: string,
+  categoryName: string,
+  transactionAmount: number,
   date: Date,
 ) => {
   const month = date.getMonth() + 1;
   const year = date.getFullYear();
 
-  // find budget for this category/month/year
-  const budget = await BudgetRepository.findExistingBudget(
-    userId,
-    categoryId,
-    month,
-    year,
-  );
+  const budget = await budgetRepository.findExistingBudget(userId, categoryId, month, year);
   if (!budget) return;
 
-  // calculate total expense for this category this month
-  const category = await CategoryRepository.getCategoryById(categoryId, userId);
   const startOfMonth = new Date(year, month - 1, 1);
-  const endOfMonth = new Date(year, month, 0);
+  const endOfMonth = new Date(year, month, 1); // exclusive upper bound
 
-  const transactions = await TransactionRepository.getTransactions(userId, {
+  const totalSpent = await transactionRepository.sumExpensesByCategory(
+    userId,
     categoryId,
-    startDate: startOfMonth.toISOString(),
-    endDate: endOfMonth.toISOString(),
-    page: 1,
-    limit: 1000,
-    sortOrder: "desc",
-  });
-
-  const totalSpent = transactions.transactions
-    .filter((t: any) => t.type === "EXPENSE")
-    .reduce((sum: number, t: any) => sum + Number(t.amount), 0);
+    startOfMonth,
+    endOfMonth,
+  );
 
   const budgetAmount = Number(budget.amount);
   const percentage = (totalSpent / budgetAmount) * 100;
+  // Infer the spend just before this transaction to detect threshold crossings
+  const previousPercentage = ((totalSpent - transactionAmount) / budgetAmount) * 100;
 
-  // 80% alert
-  if (percentage >= 80 && percentage < 100) {
-    await NotificationRepository.createNotification({
-      title: "Budget Alert ⚠️",
-      message: `You've used ${percentage.toFixed(0)}% of your ${category?.name} budget this month`,
+  // Only notify when the threshold is crossed for the first time, not on every transaction above it
+  if (previousPercentage < 80 && percentage >= 80 && percentage < 100) {
+    await notificationRepository.createNotification(userId, {
+      title: "Budget Alert",
+      message: `You've used ${percentage.toFixed(0)}% of your ${categoryName} budget this month`,
       type: NotificationType.BUDGET_ALERT,
-      userId,
     });
   }
 
-  // Exceeded alert
-  if (percentage >= 100) {
-    await NotificationRepository.createNotification({
-      title: "Budget Exceeded 🚨",
-      message: `You've exceeded your ${category?.name} budget by ₹${(totalSpent - budgetAmount).toFixed(2)}`,
+  if (previousPercentage < 100 && percentage >= 100) {
+    await notificationRepository.createNotification(userId, {
+      title: "Budget Exceeded",
+      message: `You've exceeded your ${categoryName} budget by ₹${(totalSpent - budgetAmount).toFixed(2)}`,
       type: NotificationType.BUDGET_EXCEEDED,
-      userId,
     });
   }
 };
 
-const getTransactionsService = async (
-  userId: string,
-  filters: TransactionQueryParams,
-) => {
-  return TransactionRepository.getTransactions(userId, filters);
+const getTransactionsService = async (userId: string, filters: TransactionQueryParams) => {
+  return transactionRepository.getTransactions(userId, filters);
 };
 
 const getTransactionByIdService = async (id: string, userId: string) => {
-  const transaction = await TransactionRepository.getTransactionById(
-    id,
-    userId,
-  );
-
-  if (!transaction) {
-    throw new NotFoundError("No transaction found");
-  }
-
+  const transaction = await transactionRepository.getTransactionById(id, userId);
+  if (!transaction) throw new NotFoundError("Transaction not found");
   return transaction;
 };
 
@@ -135,110 +112,81 @@ const updateTransactionService = async (
   userId: string,
   data: UpdateTransactionInput,
 ) => {
-  const transaction = await TransactionRepository.getTransactionById(
-    id,
-    userId,
-  );
-  if (!transaction) {
-    throw new NotFoundError("No transaction found");
-  }
+  const transaction = await transactionRepository.getTransactionById(id, userId);
+  if (!transaction) throw new NotFoundError("Transaction not found");
 
   if (data.categoryId) {
-    const category = await CategoryRepository.getCategoryById(
-      data.categoryId,
-      userId,
-    );
-    if (!category) {
-      throw new NotFoundError("No category found");
-    }
+    const category = await categoryRepository.getCategoryById(data.categoryId, userId);
+    if (!category) throw new NotFoundError("Category not found");
   }
 
-  return TransactionRepository.updateTransaction({
-    ...data,
-    date: data.date ? new Date(data.date) : undefined,
-    id,
-    userId,
-  });
+  return transactionRepository.updateTransaction(id, userId, data);
 };
 
 const deleteTransactionService = async (id: string, userId: string) => {
-  const transaction = await TransactionRepository.getTransactionById(
-    id,
-    userId,
-  );
+  const transaction = await transactionRepository.getTransactionById(id, userId);
+  if (!transaction) throw new NotFoundError("Transaction not found");
 
-  if (!transaction) {
-    throw new NotFoundError("No transaction found");
-  }
+  await transactionRepository.deleteTransaction(id, userId);
 
-  await TransactionRepository.deleteTransaction({ id, userId });
-
-  // create notification
-  await NotificationRepository.createNotification({
+  await notificationRepository.createNotification(userId, {
     title: "Transaction Deleted",
-    message: `Transaction of ${transaction.amount} has been deleted`,
+    message: `Transaction of ₹${transaction.amount} has been deleted`,
     type: NotificationType.TRANSACTION_DELETED,
-    userId,
   });
 
   logger.info(`Transaction deleted`, { userId, transactionId: id });
 };
 
-const isUniqueViolation = (error: unknown) =>
-  error instanceof Prisma.PrismaClientKnownRequestError &&
-  error.code === "P2002";
+const deleteReceiptService = async (transactionId: string, userId: string) => {
+  const transaction = await transactionRepository.getTransactionById(transactionId, userId);
+  if (!transaction) throw new NotFoundError("Transaction not found");
+  if (!transaction.receiptUrl) throw new BadRequestError("No receipt to delete");
 
+  await deleteImage(transaction.receiptUrl);
+  return transactionRepository.clearReceiptUrl(transactionId, userId);
+};
+
+const isUniqueViolation = (error: unknown) =>
+  error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
+
+// Bank message -> transaction. Safe to call repeatedly with the same message.
 const captureTransactionService = async (userId: string, message: string) => {
-  // Read the message with our rules
+  // 1. Read the message with our rules
   const parsed = parseBankMessage(message);
   if (!parsed) {
-    // Not a bank transaction (OTP, offer....) Return OK so the phone doesn't keep trying
-    return {
-      captured: false as const,
-      reason: "Message not recognized as bank transaction",
-    };
+    // Not a bank transaction (OTP, offer...). Return OK so the phone doesn't keep retrying.
+    return { captured: false as const, reason: "Message not recognized as a bank transaction" };
   }
 
-  // Cheap early exit for retries: skip the AI call if we've seen this one
-  const already = await TransactionRepository.findByRefNumber(
-    userId,
-    parsed.refNumber,
-  );
+  // 2. Cheap early exit for retries: skip the AI call if we've seen this one
+  const already = await transactionRepository.findByRefNumber(userId, parsed.refNumber);
   if (already) {
     return { captured: true as const, duplicate: true, transaction: already };
   }
 
-  // Category: ask the AI first, fall back to "Uncategorized"
-  const userCategories = (await CategoryRepository.getCategories(userId))
+  // 3. Category: ask the AI first, fall back to "Uncategorized"
+  const userCategories = (await categoryRepository.getCategories(userId))
     .filter((c) => c.name.toLowerCase() !== "uncategorized")
-    .map((c) => {
-      return {
-        id: c.id,
-        name: c.name,
-      };
-    });
+    .map(({ id, name }) => ({ id, name }));
 
-  const aiCategoryId = await categorizeMerchant(
-    parsed.merchant,
-    parsed.type,
-    userCategories,
-  );
-  const categoryId =
-    aiCategoryId ??
-    (
-      await CategoryService.getOrCreateByNameService(
-        userId,
-        "Uncategorized",
-        "❓",
-      )
-    ).id;
+  const aiCategoryId = await categorizeMerchant(parsed.merchant, parsed.type, userCategories);
 
-  // Save. The try/catch wraps ONLY this call, sp P2002 from other placesnever lands here
-  let transaction: Awaited<
-    ReturnType<typeof TransactionRepository.createCapturedTransaction>
-  >;
+  let categoryId: string;
+  let categoryName: string;
+  if (aiCategoryId) {
+    categoryId = aiCategoryId;
+    categoryName = userCategories.find((c) => c.id === aiCategoryId)?.name ?? "this category";
+  } else {
+    const fallback = await CategoryService.getOrCreateByNameService(userId, "Uncategorized", "❓");
+    categoryId = fallback.id;
+    categoryName = fallback.name;
+  }
+
+  // 4. Save. The try/catch wraps ONLY this call, so P2002 from other places never lands here
+  let transaction: Awaited<ReturnType<typeof transactionRepository.createCapturedTransaction>>;
   try {
-    transaction = await TransactionRepository.createCapturedTransaction({
+    transaction = await transactionRepository.createCapturedTransaction({
       amount: parsed.amount,
       type: parsed.type,
       merchant: parsed.merchant,
@@ -251,39 +199,28 @@ const captureTransactionService = async (userId: string, message: string) => {
     });
   } catch (error) {
     if (isUniqueViolation(error)) {
-      // Two requests read. Confirm by asking the datebase, instead of trusting error.meta.target
-      const existing = await TransactionRepository.findByRefNumber(
-        userId,
-        parsed.refNumber,
-      );
-      if (existing) {
-        return {
-          captured: true as const,
-          duplicate: true,
-          transaction: existing,
-        };
-      }
+      // Two requests raced. Confirm by asking the database, instead of trusting error.meta.target
+      const existing = await transactionRepository.findByRefNumber(userId, parsed.refNumber);
+      if (existing) return { captured: true as const, duplicate: true, transaction: existing };
     }
     throw error; // anything else goes to the global error middleware
   }
-  // Notification must never fail a capture that already saved
+
+  // 5. Notifications must never fail a capture that already saved
   try {
-    await NotificationRepository.createNotification({
+    await notificationRepository.createNotification(userId, {
       title: "Transaction Captured 📲",
       message: `${parsed.type === "INCOME" ? "💰" : "💸"} ${parsed.type} of ₹${parsed.amount}${parsed.merchant ? ` at ${parsed.merchant}` : ""} recorded from your bank message`,
       type: NotificationType.TRANSACTION_CREATED,
-      userId,
     });
-    await checkBudgetAlert(userId, categoryId, parsed.date);
+    if (parsed.type === "EXPENSE") {
+      await checkBudgetAlert(userId, categoryId, categoryName, parsed.amount, parsed.date);
+    }
   } catch (error) {
     logger.warn("Capture side effects failed", { userId, error });
   }
 
-  logger.info("Transaction captured", {
-    userId,
-    amount: parsed.amount,
-    type: parsed.type,
-  });
+  logger.info("Transaction captured", { userId, amount: parsed.amount, type: parsed.type });
   return { captured: true as const, duplicate: false, transaction };
 };
 
@@ -293,5 +230,6 @@ export const TransactionService = {
   getTransactionByIdService,
   updateTransactionService,
   deleteTransactionService,
-  captureTransactionService
+  deleteReceiptService,
+  captureTransactionService,
 };

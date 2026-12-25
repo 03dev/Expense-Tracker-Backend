@@ -7,7 +7,7 @@ import { TransactionService } from "../services/transaction.service"
 
 const createTransaction = async (req: AuthenticatedRequest, res: Response) => {
     const body = getBody<CreateTransactionInput>(req);
-    const transaction = await TransactionService.createTransactionService(req.user.id, body);
+    const transaction = await TransactionService.createTransactionService(req.user.id, body, req.file?.buffer);
 
     return res.status(201).json({
         success: true,
@@ -60,11 +60,21 @@ const deleteTransaction = async (req: AuthenticatedRequest, res: Response) => {
     });
 }
 
+const deleteReceipt = async (req: AuthenticatedRequest, res: Response) => {
+    const param = getParams<TransactionIdInput>(req);
+    const transaction = await TransactionService.deleteReceiptService(param.id, req.user.id);
+    return res.status(200).json({
+        success: true,
+        message: "Receipt deleted successfully",
+        data: transaction
+    });
+}
+
 const captureTransaction = async (req: AuthenticatedRequest, res: Response) => {
     const { message } = getBody<CaptureTransactionInput>(req);
     const result = await TransactionService.captureTransactionService(req.user.id, message);
 
-    if(!result.captured) {
+    if (!result.captured) {
         return res.status(200).json({
             success: true,
             captured: false,
@@ -72,7 +82,7 @@ const captureTransaction = async (req: AuthenticatedRequest, res: Response) => {
         });
     }
 
-    if(result.duplicate) {
+    if (result.duplicate) {
         return res.status(200).json({
             success: true,
             duplicate: true,
@@ -95,5 +105,6 @@ export const TransactionController = {
     getTransactionById,
     updateTransaction,
     deleteTransaction,
-    captureTransaction
+    deleteReceipt,
+    captureTransaction,
 }

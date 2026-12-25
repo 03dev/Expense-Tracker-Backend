@@ -3,11 +3,11 @@ export const logger = {
         console.log(`[INFO] ${message} `, data || "");
     },
 
-    error: ( message: string, error?: any) => {
-        console.log(`[Error] ${message} `, error || "");
+    warn: ( message: string, data?: any ) => {
+        console.warn(`[WARN] ${message} `, data || "");
     },
 
-    warn: (message: string, data?: any) => {
-        console.log(`[WARN] ${message}`, data || "");
+    error: ( message: string, error?: any) => {
+        console.error(`[ERROR] ${message} `, error || "");
     }
 };

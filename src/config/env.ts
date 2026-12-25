@@ -1,6 +1,5 @@
 import { z } from "zod";
 import dotenv from "dotenv";
-
 dotenv.config();
 
 const envSchema = z.object({
@@ -27,17 +26,12 @@ const envSchema = z.object({
     .default("7d"),
 
   // Cloudinary
-  CLOUDINARY_CLOUD_NAME: z
-    .string()
-    .min(1, "Cloudinary cloud name is required"),
-  CLOUDINARY_API_KEY: z
-    .string()
-    .min(1, "Cloudinary API key is required"),
-  CLOUDINARY_API_SECRET: z
-    .string()
-    .min(1, "Cloudinary API secret is required"),
+  // Optional so the server can start without them; receipt upload needs them
+  CLOUDINARY_CLOUD_NAME: z.string().optional(),
+  CLOUDINARY_API_KEY: z.string().optional(),
+  CLOUDINARY_API_SECRET: z.string().optional(),
   
-  // Gemini
+  // LLM (category suggestions for captured transactions)
   LLM_API_KEY: z
     .string()
     .min(1, "LLM API key is required"),
@@ -56,6 +50,11 @@ const envSchema = z.object({
   REDIS_PASSWORD: z
     .string()
     .optional(),  
+
+  // Resend
+  RESEND_API_KEY: z
+    .string()
+    .min(1, "Resend API key is required"),
 }); 
 
 const parsed = envSchema.safeParse(process.env);
